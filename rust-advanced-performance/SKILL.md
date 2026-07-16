@@ -95,6 +95,7 @@ CPU 密集型热点的核心：让数据紧凑、让缓存行命中。
 **触发**：对超大数组做相同数学运算（矩阵、图像处理、加密、批量数值计算）。
 
 **动作**：
+
 - **优先靠编译器自动向量化**——写对齐友好的循环（连续切片迭代、避免循环内分支/调用）。
 - 需要显式控制时用 `std::simd`（nightly）或 `wide`/`pulp` crate（stable）。
 
@@ -111,11 +112,13 @@ pub fn sum(xs: &[f32]) -> f32 {
 ### 模式 4：调整结构体对齐与字段顺序（`#[repr(C)]` / Packing / 避免伪共享）
 
 **触发**：
+
 - cache locality 差：结构体字段零散、热循环里只摸其中一两个字段却把整个大结构体带进缓存。
 - **伪共享（false sharing）**：多线程高频写两个变量，它们恰好落在同一缓存行（通常 64 字节），
   导致该缓存行在核心间反复失效。
 
 **动作**：
+
 - 字段按类型大小降序排列，提升紧凑度（Rust 默认会重排，但 `#[repr(C)]` 后顺序固定、
   需自己负责）。
 - 把多线程高频写的计数器/状态用对齐填充隔开，避免同缓存行。
@@ -162,6 +165,7 @@ let mut m: FxHashMap<&str, u32> = FxHashMap::default();
 **触发**：高并发下 `Mutex` 成为瓶颈（profiling 显示锁等待 / 上下文切换占比高）。
 
 **动作**：
+
 - 简单计数器/状态位 → `std::sync::atomic`（`AtomicU64` / `AtomicBool`），硬件指令保证
   原子性，开销远低于锁。
 - 跨线程通道 → `crossbeam-channel`，底层大量无锁（CAS）设计，吞吐远超 `std::sync::mpsc`。
@@ -219,15 +223,15 @@ struct UserRef<'a> {
 
 **量化收益参考**（写到改动说明里）：
 
-| 改动                                  | 收益 / 代价                                   |
-| ------------------------------------- | --------------------------------------------- |
-| `lto=true` + `codegen-units=1`        | +10%~20% 速度 / 体积下降；link 慢、内存高     |
-| 系统 allocator → mimalloc/jemalloc    | 高并发分配吞吐提升；+依赖，需 benchmark       |
-| 朴素循环 →（自动/显式）SIMD           | 数值批量运算吞吐数倍；显式版难维护            |
-| 字段重排 / 消除 false sharing          | cache miss↓，多线程写吞吐↑；体积可能↑         |
-| SipHash → FxHash/AHash                | 哈希快数倍；**不抗 HashDoS，仅可信输入**      |
-| `Mutex` → 原子 / crossbeam / dashmap | 消除锁等待/上下文切换；自写无锁极易错         |
-| `String` 字段 → `&'a str` (serde 借用)| 读路径零分配；生命周期传染 API                |
+| 改动                                   | 收益 / 代价                               |
+| -------------------------------------- | ----------------------------------------- |
+| `lto=true` + `codegen-units=1`         | +10%~20% 速度 / 体积下降；link 慢、内存高 |
+| 系统 allocator → mimalloc/jemalloc     | 高并发分配吞吐提升；+依赖，需 benchmark   |
+| 朴素循环 →（自动/显式）SIMD            | 数值批量运算吞吐数倍；显式版难维护        |
+| 字段重排 / 消除 false sharing          | cache miss↓，多线程写吞吐↑；体积可能↑     |
+| SipHash → FxHash/AHash                 | 哈希快数倍；**不抗 HashDoS，仅可信输入**  |
+| `Mutex` → 原子 / crossbeam / dashmap   | 消除锁等待/上下文切换；自写无锁极易错     |
+| `String` 字段 → `&'a str` (serde 借用) | 读路径零分配；生命周期传染 API            |
 
 ## 标准优化路径（核对清单）
 
@@ -282,14 +286,14 @@ struct UserRef<'a> {
 
 **决策速查**：
 
-| 情况                       | 推荐                                                  |
-| -------------------------- | ----------------------------------------------------- |
-| 还没 profiling             | 先 Criterion + Flamegraph，别动手                     |
-| 局部技巧能解决             | 用基础 skill，别上架构级                              |
-| release 追求极致、CI 可慢  | `lto=true` + `codegen-units=1`                        |
-| 多线程高频分配是热点       | benchmark 后换 mimalloc/jemalloc                      |
-| CPU 密集 + 批量数值运算    | 先试自动向量化，不够再显式 SIMD                       |
-| 多线程高频写相邻变量       | 对齐填充消除 false sharing                            |
-| 可信输入 + HashMap 是热点  | FxHash/AHash；**不可信输入保留 SipHash**              |
-| 高争用锁是瓶颈             | 原子计数；通道用 crossbeam；map 用 dashmap            |
-| I/O 解析分配是热点         | serde 借用 `&'a str`（注意生命周期传染）             |
+| 情况                      | 推荐                                       |
+| ------------------------- | ------------------------------------------ |
+| 还没 profiling            | 先 Criterion + Flamegraph，别动手          |
+| 局部技巧能解决            | 用基础 skill，别上架构级                   |
+| release 追求极致、CI 可慢 | `lto=true` + `codegen-units=1`             |
+| 多线程高频分配是热点      | benchmark 后换 mimalloc/jemalloc           |
+| CPU 密集 + 批量数值运算   | 先试自动向量化，不够再显式 SIMD            |
+| 多线程高频写相邻变量      | 对齐填充消除 false sharing                 |
+| 可信输入 + HashMap 是热点 | FxHash/AHash；**不可信输入保留 SipHash**   |
+| 高争用锁是瓶颈            | 原子计数；通道用 crossbeam；map 用 dashmap |
+| I/O 解析分配是热点        | serde 借用 `&'a str`（注意生命周期传染）   |
